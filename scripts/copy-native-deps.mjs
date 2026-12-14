@@ -10,7 +10,9 @@
 import fs   from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildAgent } from "./build-mac-agent.mjs";
 import builder from 'electron-builder';
+import { execFileSync } from 'node:child_process';
 import { assertSafeBasename, resolvePathWithinBase } from './lib/safe-path.mjs';
 import { findSqliteNode, findUiohookNode } from './lib/native-bindings.mjs';
 
@@ -61,14 +63,46 @@ export default async function afterPack(ctx) {
   const platform = ctx.electronPlatformName;
   const arch = builder.Arch[ctx.arch];
   if (platform === "darwin" && arch === "universal") {
-    console.log("[copy-native-deps] skip — universal mac build uses per-arch rebuild");
-    return;
+    throw Error("Build the native Mac app for one architecture at a time");
   }
 
   // macOS resources live inside the bundle — `<appOutDir>/resources` there is a stray folder.
   const resources = ctx.electronPlatformName === 'darwin'
     ? resolvePathWithinBase(ctx.appOutDir, `${ctx.packager.appInfo.productFilename}.app`, 'Contents', 'Resources')
     : resolvePathWithinBase(ctx.appOutDir, 'resources');
+  if (platform === "darwin") {
+    // Keep electron-builder's signing, notarization, dmg and zip stages.
+    // Replace only this build's generated Contents before signing.
+    const contents = path.dirname(resources);
+    const name = ctx.packager.appInfo.productFilename;
+    const native = fs.mkdtempSync(path.join(ctx.appOutDir, ".native-"));
+    const opts = ctx.packager.appInfo;
+    if (name !== "mnml" || !fs.existsSync(path.join(contents, "Frameworks", "Electron Framework.framework")))
+      throw Error("Expected a fresh mnml Electron staging bundle");
+    const info = {
+      CFBundleDisplayName:name, CFBundleExecutable:name, CFBundleName:name, CFBundleIconFile:"icon.icns",
+      CFBundleIdentifier:opts.id, CFBundleShortVersionString:opts.version, CFBundleVersion:opts.buildVersion,
+      CFBundlePackageType:"APPL", CFBundleInfoDictionaryVersion:"6.0", NSHighResolutionCapable:true,
+      LSMinimumSystemVersion:"13.0", LSUIElement:true, LSApplicationCategoryType:"public.app-category.productivity",
+      NSHumanReadableCopyright:opts.copyright
+    };
+    execFileSync("plutil", ["-convert","xml1","-o",path.join(native,"Info.plist"),"-"], {input:JSON.stringify(info)});
+    buildAgent(path.join(native,"MacOS",name),arch);
+    const dest = path.join(native,"Resources");
+    fs.mkdirSync(path.join(dest,"build"),{recursive:true});
+    fs.copyFileSync(path.join(resources,"icon.icns"),path.join(dest,"icon.icns"));
+    fs.copyFileSync(path.join(resources,"build","tray.png"),path.join(dest,"build","tray.png"));
+    // electron-builder checks these two metadata paths after the hook.
+    for (const file of ["package.json","dist-electron/main.js"]) {
+      fs.mkdirSync(path.dirname(path.join(dest,"app",file)),{recursive:true});
+      fs.copyFileSync(path.join(resources,"app",file),path.join(dest,"app",file));
+    }
+    const scaffold = fs.mkdtempSync(path.join(ctx.appOutDir,".electron-stage-"));
+    fs.renameSync(contents,path.join(scaffold,"Contents"));
+    fs.renameSync(native,contents);
+    fs.rmSync(scaffold,{recursive:true});
+    return;
+  }
   const destMods = resolvePathWithinBase(
     resolvePathWithinBase(resources, 'app'),
     'node_modules',

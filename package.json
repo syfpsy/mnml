@@ -1,6 +1,6 @@
 {
   "name": "mnml",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "description": "mnml — a super minimal clipboard manager for Windows and macOS",
   "private": true,
   "main": "dist-electron/main.js",
@@ -10,6 +10,7 @@
     "url": "https://github.com/syfpsy/mnml"
   },
   "scripts": {
+    "test:mac": "node scripts/test/mac-agent.mjs",
     "dev": "vite",
     "check:summon": "node scripts/check-window-summon-rules.mjs",
     "check:site-headers": "node scripts/check-site-security-headers.mjs",
